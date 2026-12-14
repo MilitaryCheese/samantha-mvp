@@ -34,14 +34,14 @@ GP is conditional: for patient_file documents practitioner_id stays null, GP mat
 ## 3. Architecture
 - Next.js (App Router, TypeScript) on Vercel. Route handlers for the API. No separate backend.
 - Supabase: Postgres, Storage (private bucket `documents`, signed URLs only), Auth (email/password), RLS on every table.
-- Gemini 2.5 Flash via Vertex AI express mode using the `@google/genai` SDK. The model reads PDFs and images directly (multimodal); no separate OCR in the MVP.
+- Gemini 3.5 Flash (gemini-2.5-flash is retired on Vertex) via Vertex AI express mode using the `@google/genai` SDK. The model reads PDFs and images directly (multimodal); no separate OCR in the MVP.
 - Ingestion supports PDF, DOCX, JPG and PNG. DOCX is converted server-side with mammoth (text for extraction, HTML for preview). The original file is always stored and imported unchanged.
 - UI: shadcn/ui + Tailwind. PDF preview with react-pdf (pdf.js); images previewed directly; DOCX previewed as mammoth HTML. Split/merge with pdf-lib (PDF only).
 - PMS integration through a `PmsAdapter` interface; `MockBestPracticeAdapter` is the only implementation.
 - Production roadmap (not built, mentioned in README only): NestJS service on AWS, SQS + Lambda workers, Azure Document Intelligence OCR fallback for poor scans, Bedrock fallback model (current Claude Sonnet; Claude 3.5 Sonnet is end-of-life), self-hosted Qwen + PaddleOCR for on-prem clinics, Halo Connect adapter, Terraform + GitHub Actions.
 
 ### Environment variables
-NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (server only), GOOGLE_CLOUD_API_KEY (Vertex express, server only), GEMINI_MODEL=gemini-2.5-flash, AUTO_IMPORT_ENABLED=false.
+NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (server only), GOOGLE_CLOUD_API_KEY (Vertex express, server only), GEMINI_MODEL=gemini-3.5-flash, AUTO_IMPORT_ENABLED=false.
 
 ## 4. Data model (Postgres)
 All tables: id uuid pk default gen_random_uuid(), clinic_id uuid not null, created_at timestamptz default now(). RLS: rows visible only where clinic_id = the current user's clinic (via profiles).
