@@ -56,15 +56,9 @@ export async function importDocumentNow(
     file: { storage_path: doc.storage_path, original_filename: doc.original_filename, mime_type: doc.mime_type },
   };
 
-  let externalRef: string;
-  try {
-    ({ externalRef } = await getPmsAdapter(supabase).importDocument(doc.id, payload));
-  } catch (error) {
-    throw new ImportBlocked(error instanceof Error ? error.message : "Import failed.", 502);
-  }
-
+  // Claim the document first (atomic status check), so a double click can't import it twice.
   const now = new Date().toISOString();
-  const { error } = await supabase
+  const { data: claimed, error: claimError } = await supabase
     .from("documents")
     .update({
       status: "imported",
@@ -73,7 +67,21 @@ export async function importDocumentNow(
       reviewed_at: reviewedBy ? now : null,
       ...(withGp ? {} : { practitioner_id: null }), // patient_file documents are never routed to a GP
     })
-    .eq("id", doc.id);
-  if (error) throw new ImportBlocked(`Imported (${externalRef}) but couldn't update the document: ${error.message}`, 500);
-  return { externalRef };
+    .eq("id", doc.id)
+    .eq("status", doc.status)
+    .is("deleted_at", null)
+    .select("id");
+  if (claimError) throw new ImportBlocked(`Couldn't update the document: ${claimError.message}`, 500);
+  if (!claimed?.length) throw new ImportBlocked("This document was just changed or imported. Reload and try again.", 409);
+
+  try {
+    return await getPmsAdapter(supabase).importDocument(doc.id, payload);
+  } catch (error) {
+    // Hand it back for review if the PMS refused it.
+    await supabase
+      .from("documents")
+      .update({ status: doc.status, imported_at: null, reviewed_by: null, reviewed_at: null, practitioner_id: v.practitioner_id })
+      .eq("id", doc.id);
+    throw new ImportBlocked(error instanceof Error ? error.message : "Import failed.", 502);
+  }
 }
