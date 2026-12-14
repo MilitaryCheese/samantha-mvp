@@ -85,6 +85,10 @@ export function UploadPanel() {
           return;
         }
         const summary = body as ProcessSummary;
+        console.groupCollapsed(`[Samantha] ${summary.status === "failed" ? "✗" : "✓"} ${documentId} – ${summary.category ?? summary.error ?? ""}`);
+        console.log("summary", summary);
+        if (summary.extraction) console.log("extraction JSON\n" + JSON.stringify(summary.extraction, null, 2));
+        console.groupEnd();
         update(clientId, summary.status === "failed"
           ? { status: "failed", message: summary.error, summary }
           : { status: "done", summary });

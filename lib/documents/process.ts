@@ -14,6 +14,8 @@ export type ProcessSummary = {
   subject: string | null;
   reportDate: string | null;
   patientName: string | null;
+  /** Raw validated AI output, for inspection while testing. */
+  extraction?: unknown;
   error?: string;
 };
 
@@ -81,6 +83,11 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
     });
     if (extractionError) throw new Error(`Couldn't save extraction: ${extractionError.message}`);
 
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`\n[extraction] ${doc.storage_path} (${result.model}, prompt ${result.promptVersion}, ${result.latencyMs} ms)`);
+      console.log(JSON.stringify(result.fields, null, 2));
+    }
+
     // 6. Prefill final fields (matching of patient/GP/contact happens in Stage 3)
     const f = result.fields;
     const category = categories.find((c) => c.name.toLowerCase() === f.category.value?.toLowerCase()) ?? null;
@@ -117,6 +124,7 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       subject: f.subject.value,
       reportDate,
       patientName: patientName || null,
+      extraction: result.fields,
     };
   } catch (error) {
     if (error instanceof RateLimitError) {
