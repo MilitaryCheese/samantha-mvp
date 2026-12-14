@@ -58,10 +58,10 @@ Documents and processing:
 - upload_batches: uploaded_by, default_store_in nullable (null = Auto, by category), created_at
 - documents: batch_id, storage_path, original_filename, mime_type ('application/pdf'|'application/vnd.openxmlformats-officedocument.wordprocessingml.document'|'image/jpeg'|'image/png'), page_count, sha256, status, error_message,
   final fields: patient_id, report_date, subject, contact_id, contact_free_text, category_id, inbox_type, store_in, store_in_source ('category'|'batch'|'manual'), practitioner_id (nullable),
-  patient_match_status ('matched'|'ambiguous'|'no_match'|null), reviewed_by, reviewed_at, imported_at,
+  patient_match_status ('matched'|'ambiguous'|'no_match'|null), confidence jsonb (adjusted per-field confidence + overall band, written at processing), reviewed_by, reviewed_at, imported_at,
   parent_document_ids uuid[] (split/merge lineage), deleted_at
 - extractions: document_id, model, prompt_version, raw_json jsonb, fields jsonb, latency_ms
-- match_candidates: document_id, entity_type ('patient'|'practitioner'|'contact'), entity_id, score numeric, reasons jsonb
+- match_candidates: document_id, extraction_id (candidates belong to one extraction run), entity_type ('patient'|'practitioner'|'contact'), entity_id, score numeric, reasons jsonb
 - field_overrides: document_id, field, ai_value, final_value, user_id
 - imports: document_id, adapter, action ('import_document'|'add_patient'), payload jsonb, status, external_ref
 

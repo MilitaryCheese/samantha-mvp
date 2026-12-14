@@ -5,7 +5,20 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { extractDocument, RateLimitError, type ExtractionInput } from "@/lib/ai/gemini";
 import { isFutureIso, parseIsoDate } from "@/lib/dates";
 import { MIME } from "@/lib/documents/file-types";
-import { resolveStoreIn, type InboxType, type StoreIn, type StoreInSource } from "@/lib/rules/routing";
+import {
+  NEW_PATIENT_CATEGORY,
+  requiresPractitioner,
+  resolveStoreIn,
+  storeInConflict,
+  type InboxType,
+  type StoreIn,
+  type StoreInSource,
+} from "@/lib/rules/routing";
+import { adjustConfidence } from "@/lib/rules/confidence";
+import { createDocLogger } from "@/lib/log";
+import { matchPatient, type PatientRecord } from "@/lib/matching/patient";
+import { matchPractitioner, type PractitionerRecord } from "@/lib/matching/practitioner";
+import { matchContact, type ContactRecord } from "@/lib/matching/contact";
 
 export type ProcessSummary = {
   id: string;
@@ -14,6 +27,8 @@ export type ProcessSummary = {
   subject: string | null;
   reportDate: string | null;
   patientName: string | null;
+  patientMatch?: "matched" | "ambiguous" | "no_match";
+  practitionerMatch?: "matched" | "ambiguous" | "no_match" | "not_required";
   /** Raw validated AI output, for inspection while testing. */
   extraction?: unknown;
   error?: string;
@@ -33,6 +48,7 @@ const NOT_PROCESSABLE = new Set(["ready", "imported"]);
  * Throws RateLimitError (caller returns 429 so the client retries) and ProcessError.
  */
 export async function processDocument(supabase: SupabaseClient, documentId: string): Promise<ProcessSummary> {
+  const log = createDocLogger(documentId);
   const { data: doc, error: docError } = await supabase
     .from("documents")
     .select("id, status, storage_path, mime_type, store_in, store_in_source, deleted_at, upload_batches(default_store_in)")
@@ -73,26 +89,30 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
     );
 
     // 5. Store AI output separately from final fields
-    const { error: extractionError } = await supabase.from("extractions").insert({
-      document_id: documentId,
-      model: result.model,
-      prompt_version: result.promptVersion,
-      raw_json: result.raw,
-      fields: result.fields,
-      latency_ms: result.latencyMs,
-    });
+    const { data: extraction, error: extractionError } = await supabase
+      .from("extractions")
+      .insert({
+        document_id: documentId,
+        model: result.model,
+        prompt_version: result.promptVersion,
+        raw_json: result.raw,
+        fields: result.fields,
+        latency_ms: result.latencyMs,
+      })
+      .select("id")
+      .single();
     if (extractionError) throw new Error(`Couldn't save extraction: ${extractionError.message}`);
+    log("extract", `${result.model}, prompt ${result.promptVersion}, ${result.latencyMs} ms → category "${result.fields.category.value}"`);
 
     if (process.env.NODE_ENV !== "production") {
-      console.log(`\n[extraction] ${doc.storage_path} (${result.model}, prompt ${result.promptVersion}, ${result.latencyMs} ms)`);
       console.log(JSON.stringify(result.fields, null, 2));
     }
 
-    // 6. Prefill final fields (matching of patient/GP/contact happens in Stage 3)
     const f = result.fields;
-    const category = categories.find((c) => c.name.toLowerCase() === f.category.value?.toLowerCase()) ?? null;
 
-    const reportDate = parseIsoDate(f.report_date.value);
+    // 6. Routing: category → inbox type, Store In precedence
+    const category = categories.find((c) => c.name.toLowerCase() === f.category.value?.toLowerCase()) ?? null;
+    const inboxType = (category?.inbox_type as InboxType | undefined) ?? null;
     const batch = doc.upload_batches as unknown as { default_store_in: StoreIn | null } | null;
     const storeIn = resolveStoreIn({
       current: doc.store_in as StoreIn | null,
@@ -100,9 +120,78 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       batchDefault: batch?.default_store_in ?? null,
       categoryDefault: (category?.default_store_in as StoreIn | undefined) ?? null,
     });
+    log(
+      "routing",
+      category
+        ? `Category "${category.name}" → inbox_type ${inboxType}, store_in ${storeIn.storeIn} (source: ${storeIn.source}${storeIn.source !== "category" ? `, category default ${category.default_store_in}` : ""})`
+        : `Category "${f.category.value}" not in list → no routing`,
+    );
+    const conflict = storeInConflict({
+      categoryName: category?.name ?? null,
+      categoryDefault: (category?.default_store_in as StoreIn | undefined) ?? null,
+      storeIn: storeIn.storeIn,
+      source: storeIn.source,
+    });
+    if (conflict) log("routing", `Warning → ${conflict}`);
 
-    const contactText = [f.source.organisation.value, f.source.author_name.value].filter(Boolean).join(" – ");
+    // 7. Matching against reference data (mirrors the PMS)
+    const [patientsRes, practitionersRes, contactsRes] = await Promise.all([
+      supabase.from("patients").select("id, first_name, middle_name, last_name, dob, medicare_number"),
+      supabase.from("practitioners").select("id, title, first_name, last_name, active"),
+      supabase.from("contacts").select("id, name, organisation"),
+    ]);
+    if (patientsRes.error || practitionersRes.error || contactsRes.error) throw new Error("Couldn't load reference data.");
 
+    const isNewPatientForm = category?.name === NEW_PATIENT_CATEGORY;
+    const patient = matchPatient(
+      {
+        givenNames: f.patient.given_names.value,
+        familyName: f.patient.family_name.value,
+        dob: f.patient.dob.value,
+        medicareNumber: f.patient.medicare_number.value,
+      },
+      patientsRes.data as PatientRecord[],
+      log,
+    );
+    if (isNewPatientForm && patient.status === "no_match") {
+      log("patient", "New PT registration form → no match is expected: \"New patient – not yet registered\"");
+    }
+
+    const practitioner = matchPractitioner(
+      f.addressed_gp.name.value,
+      requiresPractitioner(inboxType),
+      practitionersRes.data as PractitionerRecord[],
+      log,
+    );
+
+    const contact = matchContact(f.source.organisation.value, f.source.author_name.value, contactsRes.data as ContactRecord[], log);
+
+    const candidateRows = [
+      ...patient.candidates.map((c) => ({ entity_type: "patient", entity_id: c.patient.id, score: round(c.score), reasons: c.reasons })),
+      ...practitioner.candidates.map((c) => ({ entity_type: "practitioner", entity_id: c.practitioner.id, score: round(c.score), reasons: c.reasons })),
+      ...contact.candidates.map((c) => ({ entity_type: "contact", entity_id: c.contact.id, score: round(c.score), reasons: c.reasons })),
+    ].map((r) => ({ ...r, document_id: documentId, extraction_id: extraction.id }));
+    if (candidateRows.length) {
+      const { error: candError } = await supabase.from("match_candidates").insert(candidateRows);
+      if (candError) throw new Error(`Couldn't save match candidates: ${candError.message}`);
+    }
+
+    // 8. Confidence = model confidence adjusted by deterministic checks
+    const confidence = adjustConfidence(
+      {
+        extraction: f,
+        patientStatus: patient.status,
+        isNewPatientForm,
+        categoryFound: Boolean(category),
+        practitionerStatus: practitioner.status,
+        contactMatched: Boolean(contact.contactId),
+        storeInSource: storeIn.source,
+      },
+      log,
+    );
+
+    // 9. Final fields: prefill only where the match is confident
+    const reportDate = parseIsoDate(f.report_date.value);
     await setStatus(supabase, documentId, {
       status: "needs_review",
       error_message: null,
@@ -110,10 +199,15 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       report_date: reportDate && !isFutureIso(reportDate) ? reportDate : null,
       subject: f.subject.value,
       category_id: category?.id ?? null,
-      inbox_type: (category?.inbox_type as InboxType | undefined) ?? null,
+      inbox_type: inboxType,
       store_in: storeIn.storeIn,
       store_in_source: storeIn.source,
-      contact_free_text: contactText || null,
+      patient_id: patient.status === "matched" ? patient.patientId : null,
+      patient_match_status: patient.status,
+      practitioner_id: practitioner.status === "matched" ? practitioner.practitionerId : null,
+      contact_id: contact.contactId,
+      contact_free_text: contact.contactId ? null : contact.freeText,
+      confidence,
     });
 
     const patientName = [f.patient.given_names.value, f.patient.family_name.value].filter(Boolean).join(" ");
@@ -124,6 +218,8 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       subject: f.subject.value,
       reportDate,
       patientName: patientName || null,
+      patientMatch: patient.status,
+      practitionerMatch: practitioner.status,
       extraction: result.fields,
     };
   } catch (error) {
@@ -161,6 +257,8 @@ async function prepareInput(mimeType: string, bytes: Uint8Array): Promise<{ inpu
       throw new Error(`Unsupported file type: ${mimeType}`);
   }
 }
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
 
 async function setStatus(supabase: SupabaseClient, id: string, values: Record<string, unknown>) {
   const { error } = await supabase.from("documents").update(values).eq("id", id);
