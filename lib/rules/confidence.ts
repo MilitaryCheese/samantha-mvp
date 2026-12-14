@@ -19,6 +19,8 @@ const CAP = {
   categoryUnknown: 0,
   gpAmbiguous: 0.75,
   gpNoMatch: 0.5,
+  gpFromAuthor: 0.85, // a practice GP wrote it but it wasn't addressed to anyone: medium, confirm
+
   contactFreeText: 0.85,
 } as const;
 
@@ -41,6 +43,7 @@ export function adjustConfidence(
     isNewPatientForm: boolean;
     categoryFound: boolean;
     practitionerStatus: PractitionerMatchStatus;
+    practitionerFromAuthor?: boolean;
     contactMatched: boolean;
     storeInSource: StoreInSource | null;
   },
@@ -101,6 +104,9 @@ export function adjustConfidence(
   const gp = f.addressed_gp.name.confidence;
   if (input.practitionerStatus === "not_required") {
     log("confidence", "practitioner n/a (not required for Patient's File)");
+  } else if (input.practitionerStatus === "matched" && input.practitionerFromAuthor) {
+    const author = f.source.author_name.confidence;
+    set("practitioner", author, Math.min(author, CAP.gpFromAuthor), "author is a practice GP – no GP addressed, confirm");
   } else if (input.practitionerStatus === "matched") {
     set("practitioner", gp, gp, "matched active practice GP");
   } else if (input.practitionerStatus === "ambiguous") {

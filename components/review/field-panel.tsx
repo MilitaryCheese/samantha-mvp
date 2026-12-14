@@ -258,6 +258,12 @@ export function FieldPanel({
                       emptyText="No practice GP found"
                       disabled={!editable}
                     />
+                    {gp && !isEdited("practitioner", values, s) && conf.practitioner?.reasons[0]?.startsWith("author is a practice GP") && (
+                      <p className="flex items-center gap-1.5 text-xs text-amber-700">
+                        <AlertTriangle className="size-3" />
+                        Not addressed to a GP – suggested because {gpName(gp)} wrote it. Please confirm.
+                      </p>
+                    )}
                     {!gp && editable && (
                       <p className="flex items-center gap-1.5 text-xs text-red-700">
                         <AlertTriangle className="size-3" />

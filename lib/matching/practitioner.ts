@@ -26,6 +26,8 @@ export type PractitionerMatch = {
   practitionerId: string | null;
   rule: string;
   candidates: PractitionerCandidate[];
+  /** True when the GP came from the document's author (no GP was addressed). Needs confirming. */
+  fromAuthor?: boolean;
 };
 
 const label = (p: PractitionerRecord) => `${p.title} ${p.first_name} ${p.last_name}`;
@@ -35,6 +37,7 @@ export function matchPractitioner(
   required: boolean,
   practitioners: PractitionerRecord[],
   log: DocLogger,
+  authorName: string | null = null,
 ): PractitionerMatch {
   if (!required) {
     log("practitioner", "Skipped → GP not required (Patient's File document)");
@@ -43,10 +46,36 @@ export function matchPractitioner(
 
   const tokens = nameTokens(addressedName);
   log("practitioner", `Extracted → addressed GP "${addressedName ?? "–"}" → tokens [${tokens.join(" ") || "–"}]`);
-  if (!tokens.length) {
-    log("practitioner", "Decision → NO MATCH, flag \"GP not found in practice list\" (no GP named on document)");
-    return { status: "no_match", practitionerId: null, rule: "no GP named on document", candidates: [] };
+  if (tokens.length) return matchName(addressedName!, tokens, practitioners, log);
+
+  // Fallback: nobody addressed, but a practice GP may have written it (e.g. Workcover certificates,
+  // forms the GP completed). Only practice GPs can match, so external authors still never become the GP.
+  const authorTokens = nameTokens(authorName);
+  if (authorTokens.length) {
+    log("practitioner", `No GP addressed → checking author "${authorName}" against the practice list`);
+    const byAuthor = matchName(authorName!, authorTokens, practitioners, log);
+    if (byAuthor.status === "matched") {
+      const rule = "author is a practice GP (no GP addressed) – confirm";
+      log("practitioner", `Decision → MATCHED via author (${rule})`);
+      return {
+        ...byAuthor,
+        rule,
+        fromAuthor: true,
+        candidates: byAuthor.candidates.map((c) => ({ ...c, reasons: ["author of document", ...c.reasons] })),
+      };
+    }
+    log("practitioner", "Author is not a single active practice GP → no fallback");
   }
+  log("practitioner", "Decision → NO MATCH, flag \"GP not found in practice list\" (no GP named on document)");
+  return { status: "no_match", practitionerId: null, rule: "no GP named on document", candidates: [] };
+}
+
+function matchName(
+  addressedName: string,
+  tokens: string[],
+  practitioners: PractitionerRecord[],
+  log: DocLogger,
+): PractitionerMatch {
 
   const surname = tokens[tokens.length - 1];
   const givenTokens = tokens.slice(0, -1);

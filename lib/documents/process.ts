@@ -156,6 +156,7 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       requiresPractitioner(inboxType),
       practitionersRes.data as PractitionerRecord[],
       log,
+      f.source.author_name.value,
     );
 
     const contact = matchContact(f.source.organisation.value, f.source.author_name.value, contactsRes.data as ContactRecord[], log);
@@ -174,6 +175,7 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
         isNewPatientForm,
         categoryFound: Boolean(category),
         practitionerStatus: practitioner.status,
+        practitionerFromAuthor: practitioner.fromAuthor,
         contactMatched: Boolean(contact.contactId),
         storeInSource: storeIn.source,
       },

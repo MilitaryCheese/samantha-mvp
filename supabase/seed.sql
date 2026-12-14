@@ -140,7 +140,8 @@ from (values
   ('Dr Alan Pryce (Cardiologist)',    'Eastside Heart Clinic',           'specialist'),
   ('Dr Fiona Lam (Orthopaedic Surgeon)', 'Eastside Orthopaedics',        'specialist'),
   ('St Clement''s Private Hospital',  'St Clement''s Private Hospital',  'hospital'),
-  ('Northside Physiotherapy',         'Northside Physiotherapy',         'allied_health')
+  ('Northside Physiotherapy',         'Northside Physiotherapy',         'allied_health'),
+  ('Hunter Imaging Group',            'Hunter Imaging Group',            'radiology')
 ) as c(name, organisation, type)
 where not exists (
   select 1 from public.contacts x

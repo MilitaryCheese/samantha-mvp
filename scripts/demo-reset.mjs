@@ -3,6 +3,7 @@
 //   node --env-file=.env.local scripts/demo-reset.mjs save            # capture the current state
 //   node --env-file=.env.local scripts/demo-reset.mjs reset           # dry run: show what would change
 //   node --env-file=.env.local scripts/demo-reset.mjs reset --apply   # actually reset
+//   node --env-file=.env.local scripts/demo-reset.mjs purge-bin [--apply]  # permanently empty the recycle bin
 //
 // The snapshot goes to samples/demo-snapshot.json (gitignored: it contains document details).
 // Uses the Supabase secret key, so it bypasses RLS. Local use only. It never touches seed data
@@ -126,6 +127,26 @@ async function reset() {
   console.log("\nReset done.");
 }
 
+/** Demo housekeeping only: permanently removes recycle-bin documents, their AI runs and files. */
+async function purgeBin() {
+  const binned = (await all("documents", "id, storage_path, original_filename, deleted_at")).filter((d) => d.deleted_at);
+  console.log(`Recycle bin: ${binned.length} document${binned.length === 1 ? "" : "s"}`);
+  binned.forEach((d) => console.log(`  ${d.original_filename}`));
+  if (!binned.length) return;
+  if (!apply) {
+    console.log("\nDry run – nothing deleted. Add --apply to delete these permanently.");
+    return;
+  }
+  const ids = binned.map((d) => d.id);
+  for (const t of ["match_candidates", "field_overrides", "imports", "extractions"]) await removeIds(t, ids, "document_id");
+  await db.from("patients").update({ created_from_document_id: null }).in("created_from_document_id", ids);
+  await removeIds("documents", ids);
+  const { error } = await db.storage.from("documents").remove(binned.map((d) => d.storage_path));
+  if (error) console.log(`  note: some files couldn't be removed from storage (${error.message})`);
+  console.log(`\nDeleted ${ids.length} permanently. If you use reset, run \`save\` again now.`);
+}
+
 if (command === "save") await save();
 else if (command === "reset") await reset();
-else console.log("Usage: node --env-file=.env.local scripts/demo-reset.mjs save | reset [--apply]");
+else if (command === "purge-bin") await purgeBin();
+else console.log("Usage: node --env-file=.env.local scripts/demo-reset.mjs save | reset [--apply] | purge-bin [--apply]");
