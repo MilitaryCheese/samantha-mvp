@@ -18,8 +18,8 @@ import {
 import { adjustConfidence } from "@/lib/rules/confidence";
 import { createDocLogger } from "@/lib/log";
 import { matchPatient, type PatientRecord } from "@/lib/matching/patient";
-import { matchPractitioner, type PractitionerRecord } from "@/lib/matching/practitioner";
-import { matchContact, type ContactRecord } from "@/lib/matching/contact";
+import { isPracticeGp, matchPractitioner, type PractitionerRecord } from "@/lib/matching/practitioner";
+import { matchContact, type ContactRecord, type ContactStyle } from "@/lib/matching/contact";
 import { highConfidenceCheck } from "@/lib/review/fields";
 import { loadEditableDoc } from "@/lib/review/server";
 import { ImportBlocked, importDocumentNow } from "@/lib/review/import";
@@ -159,7 +159,19 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       f.source.author_name.value,
     );
 
-    const contact = matchContact(f.source.organisation.value, f.source.author_name.value, contactsRes.data as ContactRecord[], log);
+    const contactStyle: ContactStyle =
+      category?.default_store_in === "investigations"
+        ? "investigation"
+        : practitioner.fromAuthor || isPracticeGp(f.source.author_name.value, practitionersRes.data as PractitionerRecord[])
+          ? "practice_gp"
+          : "letter";
+    const contact = matchContact(
+      f.source.organisation.value,
+      f.source.author_name.value,
+      contactsRes.data as ContactRecord[],
+      log,
+      contactStyle,
+    );
 
     const candidateRows = [
       ...patient.candidates.map((c) => ({ entity_type: "patient", entity_id: c.patient.id, score: round(c.score), reasons: c.reasons })),

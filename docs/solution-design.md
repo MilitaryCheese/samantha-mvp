@@ -122,7 +122,7 @@ Patient (lib/matching/patient.ts):
 - Never auto-select when ambiguous or no_match.
 
 GP (lib/matching/practitioner.ts): only runs when inbox_type = 'doctor_inbox'. Match addressed_gp.name against active practitioners (strip "Dr", match initials to first names, surname similarity). No match → leave empty and flag "GP not found in practice list". Fallback: if no GP is addressed and the document's author is exactly one active practice GP (e.g. a Workcover certificate the GP wrote), suggest that GP with medium confidence ("author is a practice GP – confirm"); external authors can never match, so the GP-vs-author rule still holds. For patient_file documents, skip GP matching entirely (no warning, practitioner_id null).
-Contact (lib/matching/contact.ts): match source.organisation/author against contacts; no match → prefill contact_free_text.
+Contact (lib/matching/contact.ts): match source.organisation/author against contacts; no match → prefill contact_free_text, by category: investigations (imaging, pathology, ECG) → organisation only; written by a practice GP → organisation only (the GP is already in User); everything else → "Dr Name, Organisation".
 
 ### New patient registration workflow
 Category can change the workflow. For category = "New PT registration form":

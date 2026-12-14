@@ -136,3 +136,9 @@ function matchName(
   );
   return { ...result, candidates };
 }
+
+/** Is this name exactly one active practice GP? (Silent; used to tidy the contact free text.) */
+export function isPracticeGp(name: string | null, practitioners: PractitionerRecord[]): boolean {
+  const tokens = nameTokens(name);
+  return tokens.length > 0 && matchName(name!, tokens, practitioners, () => {}).status === "matched";
+}

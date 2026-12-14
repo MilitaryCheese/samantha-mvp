@@ -33,14 +33,28 @@ function similarity(a: string, b: string): number {
   return Math.max(jaroWinkler(na, nb), overlap * 0.95);
 }
 
+/**
+ * How the free text reads when the source isn't in contacts, the way a receptionist would type it:
+ *  - investigation: results (imaging, pathology, ECG) → organisation only; the reporting doctor changes per report
+ *  - practice_gp:   written by one of the practice's own GPs → organisation only; the GP is already in "User"
+ *  - letter:        everything else → "Dr Name, Organisation"
+ */
+export type ContactStyle = "investigation" | "practice_gp" | "letter";
+
+export function contactFreeText(organisation: string | null, author: string | null, style: ContactStyle): string | null {
+  if (style !== "letter") return organisation || author || null;
+  return [author, organisation].filter(Boolean).join(", ") || null;
+}
+
 export function matchContact(
   organisation: string | null,
   author: string | null,
   contacts: ContactRecord[],
   log: DocLogger,
+  style: ContactStyle = "letter",
 ): ContactMatch {
-  const freeText = [organisation, author].filter(Boolean).join(" – ") || null;
-  log("contact", `Extracted → organisation "${organisation ?? "–"}", author "${author ?? "–"}"`);
+  const freeText = contactFreeText(organisation, author, style);
+  log("contact", `Extracted → organisation "${organisation ?? "–"}", author "${author ?? "–"}" (free-text style: ${style})`);
 
   if (!organisation && !author) {
     log("contact", "Decision → NO MATCH (no source on document)");
