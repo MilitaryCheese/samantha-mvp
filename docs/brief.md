@@ -1,53 +1,160 @@
-# Samantha – Medical Document Processing Agent (MVP)
+Assessment Brief: Build and demo an MVP for a ‘Medical Document Processing AI Agent’ called ‘Samantha’ to solve the following problem statements:
 
-Take-home assessment for CareGP. ~8.5 hours total. Deployed URL required for live demo.
-Full brief: @docs/brief.md
 
-## Goal
-Receptionist uploads medical PDFs → AI extracts 8 filing fields → receptionist reviews/overrides → mock import into Best Practice (PMS).
-Two success factors above all else: (1) patient verification, (2) correct GP identification.
-UX/UI is a core judging criterion.
 
-## Stack
-- Next.js (App Router, TypeScript) on Vercel; route handlers for the API (no separate backend)
-- Supabase: Postgres, Storage (private bucket, signed URLs), Auth, RLS on all tables
-- Gemini 2.5 Flash via Vertex AI (express mode) – reads PDFs directly, structured JSON output
-- shadcn/ui + Tailwind; pdf.js for preview; pdf-lib for split/merge
-- Out of scope (roadmap only): NestJS, AWS, Terraform, SQS, Bedrock, Qwen, PaddleOCR, Azure OCR
+Timeframe: 48h from when access to de-identified data is granted
 
-## The 8 fields
-1. Patient (must resolve to an existing patient record)
-2. Date of report
-3. Subject (free text, e.g. "Ultrasound left foot")
-4. Contact of source (reporting provider/specialist/lab – from contacts table)
-5. Inbox type – DERIVED from category: doctor_inbox | patient_file
-6. Store in – DERIVED from category, overridable per batch: correspondence | investigations
-7. User = the practice GP the document is addressed to. NEVER the reporting doctor.
-8. Category – AI-classified from the fixed list in the categories table
 
-## Data model
-- patients, practitioners (practice GPs only), contacts (external sources), categories (with inbox_type, default_store_in) – seeded manually, NOT extracted from documents
-- documents: file path, status, final field values, deleted_at, parent_ids (split/merge lineage)
-- extractions: raw AI output per field: value, confidence, evidence (jsonb)
-- field_overrides: ai_value vs final_value, user_id
-- Every table has clinic_id; RLS enabled. Soft delete only.
 
-Status flow: uploaded → processing → needs_review → ready → imported (+ failed, deleted)
+A. Core problem: Medical document inference, data extraction and automated filing problem:
 
-## Rules
-- Patient matching: exact DOB + fuzzy name → ranked candidates. Never auto-file ambiguous or no-match.
-- Auto-import only if all fields high-confidence AND exactly one exact patient match.
-- PMS access goes through a PmsAdapter interface; MockBestPracticeAdapter is the only implementation.
-- Never commit sample PDFs or patient data. Repo stays private.
-- Australian spelling in UI copy. Dates DD/MM/YYYY.
+Read the incoming document using OCR and AI (be selective and iterative on which ones you use) to extract the 7 key properties accurately from the document (see Resource 1 below)
+Categorise what the document is e.g. imaging report (categorise may trigger different workflow)
+Enable human receptionist review of extracted 7 properties (see A1 below) with override ability before importing the document into the practice management software.
+Other core / extra functionality for automation:
+Verification of Patients and User (GP Doctors) fields against existing database records.
+Use patient identifier such as date of birth for patient verification
+Bulk upload and Auto Bulk import
+Document Queuing 
+Other document tools:
+Splitting up of bath documents
+Delete document to recycle bin
+Merge documents
+Etc.
 
-## Build order (finish each before moving on)
-1. Setup + deploy + schema + seed
-2. Upload → extraction → saved results
-3. Patient / GP / contact matching
-4. Review UI: queue, PDF viewer, field panel, approve → mock import
-5. Bulk upload, auto-import, recycle bin, split/merge
-6. Polish, README (assumptions + decisions)
 
-## Working style
-Plan before large changes. Keep diffs small. Commit after each working step.
+B. Bonus task: Design and MVP anything else that you think could be useful. You can run ideas by us.
+
+
+
+
+
+Resource 1. 8 Fields: Required for filing a document under doctors inbox (requires doctor review)
+
+Patient name - drop down / search only
+Date of report - enter text or drop down
+Subject: ultrasound of your left foot - enter text only
+Contact of source: lakes radiology enter or drop down
+Inbox Type: This field is driven by document ‘Category’. Clinical document categories that need to be reviewed by the GP doctor (Imaging, specialist letters, pathology etc.) need to go to ‘Doctor’s Inbox’. Documents that don’t need GP doctor review should go to ‘Patient’s File’
+Store in: Ability to select or pre-select for a batch of documents: “Correspondence” or “Investigations” (requires doctor to review e.g. imaging)
+User (GP Doctor): The GP Doctor not the reporting doctor / specialist: e.g. Dr Smith
+Category: 
+Admissions summary
+
+Advance care planning 
+
+Allied health letter
+
+Certificate 
+
+Clinical notes
+
+Clinical photograph
+
+Consent form
+
+DAS21
+
+Discharge summary
+
+ECG
+
+Email
+
+Form
+
+Immunisation
+
+Indigenous PIP
+
+Letter
+
+Medical imaging report 
+
+MyHealth registration
+
+New PT registration form
+
+Pathology results
+
+Patient consent
+
+Record request 
+
+Referral letter
+
+Workcover
+
+Workcover consent
+
+
+
+
+
+Resource 2. Loom video of current manual workflow using the PMS (Best Practice) Bulk Document Import Tool
+
+
+
+https://www.loom.com/share/aeb6f41a93e0418d99f9fdbad0fdd272?sid=f34a5ebc-4212-45ab-8993-df76fe4b78b3
+
+
+
+
+
+Resource 3. Folder of fully de-identified medical documents to build with
+
+
+
+See attached documents
+
+
+
+
+
+Recommended Tech Stack:
+
+
+
+Frontend: NextJS (Typescript) + Vercel
+
+
+
+Backend: NestJS (TypeScript) + AWS host
+
+
+
+Database & Auth: Supabase (Postgres, Storage, Row-Level Security)
+
+
+
+Infrastructure: AWS (EC2, Lambda, SQS, DynamoDB, CloudWatch), managed with Terraform & GitHub Actions
+
+
+
+
+
+AI Models:
+
+
+
+Google Vertex AI: Gemini 2.5 Flash (primary document extraction)
+
+
+
+AWS Bedrock: Claude 3.5 Sonnet (fallback)
+
+
+
+Self-hosted Qwen 3 (for clinics needing on-prem AI)
+
+
+
+OCR: Azure Document Intelligence (default) + PaddleOCR (self-hosted option)
+
+
+
+Integrations: Halo Connect and Best Practice EHR
+
+
+
+Coding tools: Cursor and Codex
