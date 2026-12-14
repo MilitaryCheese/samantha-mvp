@@ -110,7 +110,7 @@ export function ReviewWorkspace({
   }, [reading, router]);
 
   return (
-    <div className="grid h-[calc(100dvh-3.5rem)] grid-cols-[280px_minmax(0,1fr)_minmax(380px,420px)] overflow-hidden">
+    <div className="relative grid h-[calc(100dvh-3.5rem-1px)] grid-cols-[280px_minmax(0,1fr)_minmax(380px,420px)] overflow-hidden">
       <QueuePanel
         tab={tab}
         counts={counts}

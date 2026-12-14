@@ -226,7 +226,7 @@ function QueueRow({
 
   return (
     <div className={cn("flex border-b border-l-2 transition-colors", selected ? "border-l-foreground bg-background" : "border-l-transparent hover:bg-background/60")}>
-      <label className="flex items-start pt-3 pl-3">
+      <label className="relative flex items-start pt-3 pl-3">
         <span className="sr-only">Select {item.filename}</span>
         <input type="checkbox" checked={checked} onChange={(e) => onCheck(e.target.checked)} className="size-3.5 accent-foreground" />
       </label>
