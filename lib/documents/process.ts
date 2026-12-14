@@ -20,10 +20,16 @@ import { createDocLogger } from "@/lib/log";
 import { matchPatient, type PatientRecord } from "@/lib/matching/patient";
 import { matchPractitioner, type PractitionerRecord } from "@/lib/matching/practitioner";
 import { matchContact, type ContactRecord } from "@/lib/matching/contact";
+import { highConfidenceCheck } from "@/lib/review/fields";
+import { loadEditableDoc } from "@/lib/review/server";
+import { ImportBlocked, importDocumentNow } from "@/lib/review/import";
+
+/** Auto-import is off unless AUTO_IMPORT_ENABLED=true (docs/solution-design.md §10). */
+const autoImportEnabled = () => process.env.AUTO_IMPORT_ENABLED === "true";
 
 export type ProcessSummary = {
   id: string;
-  status: "needs_review" | "failed";
+  status: "needs_review" | "imported" | "failed";
   category: string | null;
   subject: string | null;
   reportDate: string | null;
@@ -215,10 +221,34 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       confidence,
     });
 
+    // 11. Auto-import (behind a flag): only when nothing needs a human
+    let finalStatus: ProcessSummary["status"] = "needs_review";
+    if (autoImportEnabled()) {
+      const check = highConfidenceCheck({
+        values: suggested,
+        suggested,
+        confidence,
+        patientMatch: patient.status,
+        isNewPatientForm,
+      });
+      if (!check.ok) {
+        log("import", `Auto-import skipped → ${check.reasons.join("; ")}`);
+      } else {
+        const editable = await loadEditableDoc(supabase, documentId);
+        try {
+          const { externalRef } = await importDocumentNow(supabase, editable!, null);
+          finalStatus = "imported";
+          log("import", `Auto-imported → ${externalRef}`);
+        } catch (error) {
+          log("import", `Auto-import failed → ${error instanceof ImportBlocked ? error.message : String(error)} (left in Needs review)`);
+        }
+      }
+    }
+
     const patientName = [f.patient.given_names.value, f.patient.family_name.value].filter(Boolean).join(" ");
     return {
       id: documentId,
-      status: "needs_review",
+      status: finalStatus,
       category: category?.name ?? null,
       subject: f.subject.value,
       reportDate,

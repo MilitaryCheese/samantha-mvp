@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, RotateCw, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, RotateCw, Scissors, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,8 @@ import type { ContactOption, PractitionerOption, Reference, ReviewDetail } from 
 import { ConfidenceBadge, Kbd, Pill, STATUS_LABEL } from "./bits";
 import { PatientCard, patientName, type NewPatientForm } from "./patient-card";
 import { SearchSelect } from "./search-select";
+import { SplitDialog } from "./split-dialog";
+import { MIME } from "@/lib/documents/file-types";
 
 export type FieldEdit =
   | { field: "patient"; patientId: string | null }
@@ -45,6 +47,9 @@ export function FieldPanel({
   onApprove,
   onImport,
   onProcess,
+  onDelete,
+  onRestore,
+  onSplit,
   busy,
   error,
 }: {
@@ -58,7 +63,10 @@ export function FieldPanel({
   onApprove: () => void;
   onImport: () => void;
   onProcess: () => void;
-  busy: "approve" | "import" | "process" | "save" | null;
+  onDelete: () => void;
+  onRestore: () => void;
+  onSplit: (ranges: [number, number][]) => Promise<string | null>;
+  busy: "approve" | "import" | "process" | "save" | "delete" | null;
   error: string | null;
 }) {
   const editable = !detail.deletedAt && (detail.status === "needs_review" || detail.status === "ready");
@@ -92,6 +100,10 @@ export function FieldPanel({
     source: values.store_in_source,
   });
   const extractedGp = detail.extraction?.addressed_gp.name.value;
+  const [splitting, setSplitting] = useState(false);
+  const isPdf = detail.mimeType === MIME.pdf;
+  const canChange = !detail.deletedAt && ["uploaded", "needs_review", "ready", "failed"].includes(detail.status);
+  const canSplit = canChange && isPdf && (detail.pageCount ?? 0) > 1;
 
   return (
     <aside aria-label="Filing fields" className="flex min-h-0 flex-col">
@@ -114,7 +126,7 @@ export function FieldPanel({
         )}
 
         {!hasFields ? (
-          <StatusMessage detail={detail} onProcess={onProcess} busy={busy === "process"} />
+          <StatusMessage detail={detail} onProcess={onProcess} onRestore={onRestore} busy={busy === "process" || busy === "delete"} />
         ) : (
           <div className="divide-y">
             {row(
@@ -314,6 +326,22 @@ export function FieldPanel({
           ) : null}
         </footer>
       )}
+
+      {canChange && (
+        <div className="flex shrink-0 items-center gap-1 border-t px-3 py-2">
+          <span title={!isPdf ? "Split and merge are available for PDFs only" : (detail.pageCount ?? 0) < 2 ? "Only one page" : undefined}>
+            <Button variant="ghost" size="xs" disabled={!canSplit || !!busy} onClick={() => setSplitting(true)}>
+              <Scissors />
+              Split
+            </Button>
+          </span>
+          <Button variant="ghost" size="xs" disabled={!!busy} onClick={onDelete} className="text-red-700 hover:text-red-800">
+            {busy === "delete" ? <Loader2 className="animate-spin" /> : <Trash2 />}
+            Delete
+          </Button>
+          {canSplit && <SplitDialog open={splitting} onOpenChange={setSplitting} pageCount={detail.pageCount!} onSplit={onSplit} />}
+        </div>
+      )}
     </aside>
   );
 }
@@ -467,9 +495,29 @@ function DateInput({ value, onSave, disabled }: { value: string | null; onSave: 
   );
 }
 
-function StatusMessage({ detail, onProcess, busy }: { detail: ReviewDetail; onProcess: () => void; busy: boolean }) {
+function StatusMessage({
+  detail,
+  onProcess,
+  onRestore,
+  busy,
+}: {
+  detail: ReviewDetail;
+  onProcess: () => void;
+  onRestore: () => void;
+  busy: boolean;
+}) {
   if (detail.deletedAt) {
-    return <p className="px-5 py-8 text-sm text-muted-foreground">This document is in the recycle bin.</p>;
+    return (
+      <div className="space-y-4 px-5 py-8">
+        <p className="text-sm text-muted-foreground">
+          This document is in the recycle bin. Nothing is ever permanently deleted – restore it to review it again.
+        </p>
+        <Button variant="outline" onClick={onRestore} disabled={busy}>
+          <Undo2 />
+          Restore
+        </Button>
+      </div>
+    );
   }
   if (detail.status === "failed") {
     return (

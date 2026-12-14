@@ -18,6 +18,7 @@ export type DocStatus = "uploaded" | "processing" | "needs_review" | "ready" | "
 export type QueueItem = {
   id: string;
   filename: string;
+  mimeType: string;
   status: DocStatus;
   patientName: string | null;
   patientMatch: "matched" | "ambiguous" | "no_match" | null;

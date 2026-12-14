@@ -302,7 +302,7 @@ function FileRow({ item, onRemove, onRetry, busy }: { item: Item; onRemove: () =
           {item.status === "done" && s
             ? [s.category ?? "Uncategorised", s.subject, s.patientName, s.reportDate ? formatAuDate(s.reportDate) : null]
                 .filter(Boolean)
-                .join(" · ")
+                .join(" · ") + (s.status === "imported" ? " · Auto-imported" : "")
             : (item.message ?? STATUS_TEXT[item.status])}
           {item.duplicateOf && item.status !== "rejected" ? ` · Same file as ${item.duplicateOf}` : ""}
         </p>

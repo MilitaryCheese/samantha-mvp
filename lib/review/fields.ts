@@ -152,3 +152,30 @@ export function evidenceFor(field: FieldKey, x: Extraction | null): Evidence[] {
   })();
   return list.filter((v): v is Evidence => Boolean(v && (v.quote || v.page)));
 }
+
+/**
+ * Can this document skip individual review? Used by "Approve high-confidence" (bulk) and
+ * auto-import. A field passes when its adjusted confidence is high, or a person has already
+ * edited it. New patient forms always need a human (docs/solution-design.md §7, §10).
+ */
+export function highConfidenceCheck(input: {
+  values: FilingValues;
+  suggested: FilingValues | null;
+  confidence: { fields: Partial<Record<FieldKey, { band: string }>> } | null;
+  patientMatch: string | null;
+  isNewPatientForm: boolean;
+}): { ok: boolean; reasons: string[] } {
+  const { values, suggested, confidence } = input;
+  const reasons: string[] = [];
+  if (input.isNewPatientForm) reasons.push("new patient forms always need review");
+  const missing = missingForFiling(values);
+  if (missing.length) reasons.push(`missing ${missing.join(", ")}`);
+  if (!isEdited("patient", values, suggested) && input.patientMatch !== "matched") reasons.push("patient not matched");
+  const required: FieldKey[] = ["patient", "report_date", "subject", "contact", "category", "store_in"];
+  if (requiresPractitioner(values.inbox_type)) required.push("practitioner");
+  for (const f of required) {
+    if (isEdited(f, values, suggested)) continue;
+    if (confidence?.fields[f]?.band !== "high") reasons.push(`${FIELD_LABEL[f].toLowerCase()} not high confidence`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}

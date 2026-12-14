@@ -1,7 +1,7 @@
 // Consistent, readable server-side logs explaining each processing decision.
 // Format: [samantha][doc:<first 8 of id>][<stage>] <message>
 
-export type LogStage = "extract" | "patient" | "practitioner" | "contact" | "confidence" | "routing";
+export type LogStage = "extract" | "patient" | "practitioner" | "contact" | "confidence" | "routing" | "import";
 
 export type DocLogger = (stage: LogStage, message: string) => void;
 

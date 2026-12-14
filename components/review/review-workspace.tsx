@@ -9,9 +9,23 @@ import { parseAuDate } from "@/lib/dates";
 import { DocumentViewer } from "./document-viewer";
 import { FieldPanel, type FieldEdit } from "./field-panel";
 import type { NewPatientForm } from "./patient-card";
-import { QueuePanel } from "./queue-panel";
+import { QueuePanel, type BulkAction } from "./queue-panel";
+import { processDocuments } from "./process-client";
 
-type Busy = "approve" | "import" | "process" | "save" | null;
+type Busy = "approve" | "import" | "process" | "save" | "delete" | null;
+type BulkResult = { done: string[]; skipped: { id: string; reason: string }[] };
+
+function summarise(action: BulkAction["action"], r: BulkResult): string {
+  const verb = { approve_high: "Approved", set_store_in: "Updated", delete: "Moved to recycle bin:", restore: "Restored", merge: "Merged" }[action];
+  let msg = `${verb} ${r.done.length}.`;
+  if (r.skipped.length) {
+    const counts = new Map<string, number>();
+    r.skipped.forEach((s) => counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1));
+    const [reason] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    msg += ` ${r.skipped.length} left${action === "approve_high" ? " for review" : ""} – mostly: ${reason}.`;
+  }
+  return msg;
+}
 
 export function ReviewWorkspace({
   tab,
@@ -45,6 +59,48 @@ export function ReviewWorkspace({
     router.refresh();
   }, [items, index, router, hrefFor]);
 
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+
+  const onCheck = (id: string, on: boolean) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  async function bulk(a: BulkAction) {
+    setBulkBusy(true);
+    setBulkMessage(null);
+    try {
+      if (a.action === "merge") {
+        const res = await fetch("/api/documents/merge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: a.ids }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return setBulkMessage(data.error ?? "Merge failed.");
+        setChecked(new Set());
+        setBulkMessage(`Merged ${a.ids.length} documents. Samantha is reading the new one…`);
+        router.push(`/review?tab=needs_review&doc=${data.documentId}`, { scroll: false });
+        void processDocuments([data.documentId], () => router.refresh());
+        return;
+      }
+      const res = await fetch("/api/documents/bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(a) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setBulkMessage(data.error ?? "Something went wrong.");
+      setBulkMessage(summarise(a.action, data as BulkResult));
+      setChecked(new Set());
+      const movedCurrent = detail && a.action !== "set_store_in" && (data as BulkResult).done.includes(detail.id);
+      if (movedCurrent) {
+        const rest = items.filter((i) => !(data as BulkResult).done.includes(i.id));
+        router.push(hrefFor(rest[0]?.id ?? null), { scroll: false });
+      }
+      router.refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   // Refresh while documents are still being read
   const reading = items.some((i) => i.status === "uploaded" || i.status === "processing");
   useEffect(() => {
@@ -55,7 +111,18 @@ export function ReviewWorkspace({
 
   return (
     <div className="grid h-[calc(100dvh-3.5rem)] grid-cols-[280px_minmax(0,1fr)_minmax(380px,420px)] overflow-hidden">
-      <QueuePanel tab={tab} counts={counts} items={items} selectedId={detail?.id ?? null} />
+      <QueuePanel
+        tab={tab}
+        counts={counts}
+        items={items}
+        selectedId={detail?.id ?? null}
+        checked={checked}
+        onCheck={onCheck}
+        onCheckAll={(on) => setChecked(on ? new Set(items.map((i) => i.id)) : new Set())}
+        onBulk={bulk}
+        bulkBusy={bulkBusy}
+        bulkMessage={bulkMessage}
+      />
       {detail ? (
         <DocumentWorkspace key={detail.id} detail={detail} reference={reference} onNavigate={go} onDone={advance} />
       ) : (
@@ -159,6 +226,28 @@ function DocumentWorkspace({
     if (ok) onDone();
   });
 
+  async function deleteOrRestore(action: "delete" | "restore") {
+    setBusy("delete");
+    setError(null);
+    const { ok } = await call("/api/documents/bulk", { method: "POST", body: JSON.stringify({ action, ids: [detail.id] }) });
+    setBusy(null);
+    if (ok) onDone();
+  }
+
+  async function split(ranges: [number, number][]): Promise<string | null> {
+    const res = await fetch(`/api/documents/${detail.id}/split`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ranges }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return data.error ?? "Split failed.";
+    const ids = data.documentIds as string[];
+    router.push(`/review?tab=needs_review&doc=${ids[0]}`, { scroll: false });
+    void processDocuments(ids, () => router.refresh());
+    return null;
+  }
+
   async function processDoc() {
     setBusy("process");
     setError(null);
@@ -211,6 +300,9 @@ function DocumentWorkspace({
         onApprove={approve}
         onImport={importDoc}
         onProcess={processDoc}
+        onDelete={() => deleteOrRestore("delete")}
+        onRestore={() => deleteOrRestore("restore")}
+        onSplit={split}
         busy={busy}
         error={error}
       />

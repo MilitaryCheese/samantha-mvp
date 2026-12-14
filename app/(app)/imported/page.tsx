@@ -108,7 +108,11 @@ export default async function ImportedPage() {
                   <span className="flex flex-col items-end gap-1 text-right">
                     <Pill tone={r.status === "success" ? "success" : "danger"}>{r.action === "add_patient" ? "New patient" : "Imported"}</Pill>
                     <span className="font-mono text-[0.6875rem] text-muted-foreground">{r.external_ref}</span>
-                    {by && <span className="text-xs text-muted-foreground">by {by}</span>}
+                    {by ? (
+                      <span className="text-xs text-muted-foreground">by {by}</span>
+                    ) : r.action === "import_document" ? (
+                      <span className="text-xs text-muted-foreground">Auto-imported</span>
+                    ) : null}
                   </span>
                 </summary>
                 <div className="border-t bg-muted/30 px-4 py-3">

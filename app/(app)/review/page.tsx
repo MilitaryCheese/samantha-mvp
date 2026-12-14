@@ -39,5 +39,5 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
   const docId = requested ?? items[0]?.id ?? null;
   const detail = docId ? await loadDetail(supabase, docId) : null;
 
-  return <ReviewWorkspace tab={tab} counts={counts} items={items} detail={detail} reference={reference} />;
+  return <ReviewWorkspace key={tab} tab={tab} counts={counts} items={items} detail={detail} reference={reference} />;
 }

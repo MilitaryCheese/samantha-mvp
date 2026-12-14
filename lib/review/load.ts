@@ -12,6 +12,7 @@ const SIGNED_URL_SECONDS = 10 * 60;
 type QueueRow = {
   id: string;
   original_filename: string;
+  mime_type: string;
   status: DocStatus;
   deleted_at: string | null;
   created_at: string;
@@ -32,7 +33,7 @@ export async function loadQueue(supabase: SupabaseClient) {
   const { data, error } = await supabase
     .from("documents")
     .select(
-      "id, original_filename, status, deleted_at, created_at, patient_match_status, confidence, patient:patients!patient_id(first_name, last_name), category:categories(name)",
+      "id, original_filename, mime_type, status, deleted_at, created_at, patient_match_status, confidence, patient:patients!patient_id(first_name, last_name), category:categories(name)",
     )
     .order("created_at", { ascending: true });
   if (error) throw new Error(error.message);
@@ -42,6 +43,7 @@ export async function loadQueue(supabase: SupabaseClient) {
     tabs[tabOf(row)].push({
       id: row.id,
       filename: row.original_filename,
+      mimeType: row.mime_type,
       status: row.status,
       patientName: row.patient ? `${row.patient.first_name} ${row.patient.last_name}` : null,
       patientMatch: row.patient_match_status,
