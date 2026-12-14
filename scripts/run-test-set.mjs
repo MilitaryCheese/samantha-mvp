@@ -52,7 +52,7 @@ const files = await Promise.all(
 // 3. Register the batch and upload to signed URLs
 const reg = await api("/api/uploads", {
   method: "POST",
-  body: JSON.stringify({ defaultStoreIn: null, files: files.map(({ bytes, ...f }) => f) }),
+  body: JSON.stringify({ defaultStoreIn: null, files: files.map(({ clientId, name, size, mimeType, sha256 }) => ({ clientId, name, size, mimeType, sha256 })) }),
 });
 if (!reg.ok) throw new Error(`upload registration ${reg.status}: ${await reg.text()}`);
 const registration = await reg.json();
