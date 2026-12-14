@@ -60,7 +60,7 @@ Documents and processing:
   final fields: patient_id, report_date, subject, contact_id, contact_free_text, category_id, inbox_type, store_in, store_in_source ('category'|'batch'|'manual'), practitioner_id (nullable),
   patient_match_status ('matched'|'ambiguous'|'no_match'|null), confidence jsonb (adjusted per-field confidence + overall band, written at processing), reviewed_by, reviewed_at, imported_at,
   parent_document_ids uuid[] (split/merge lineage), deleted_at
-- extractions: document_id, model, prompt_version, raw_json jsonb, fields jsonb, latency_ms
+- extractions: document_id, model, prompt_version, raw_json jsonb, fields jsonb, suggested jsonb (the filing values Samantha suggested after matching and routing; edits are compared against it), latency_ms
 - match_candidates: document_id, extraction_id (candidates belong to one extraction run), entity_type ('patient'|'practitioner'|'contact'), entity_id, score numeric, reasons jsonb
 - field_overrides: document_id, field, ai_value, final_value, user_id
 - imports: document_id, adapter, action ('import_document'|'add_patient'), payload jsonb, status, external_ref

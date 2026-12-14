@@ -128,3 +128,9 @@
     @apply font-sans;
   }
 }
+/* Evidence highlight in the PDF text layer */
+.textLayer mark {
+  background: rgb(250 204 21 / 0.45);
+  color: transparent;
+  border-radius: 2px;
+}

@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import mammoth from "mammoth";
 import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -83,25 +84,12 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
     if (catError || !categories?.length) throw new Error("Couldn't load categories.");
 
     // 4. Extract
+    const extractionId = randomUUID();
     const result = await extractDocument(
       input,
       categories.map((c) => c.name),
     );
 
-    // 5. Store AI output separately from final fields
-    const { data: extraction, error: extractionError } = await supabase
-      .from("extractions")
-      .insert({
-        document_id: documentId,
-        model: result.model,
-        prompt_version: result.promptVersion,
-        raw_json: result.raw,
-        fields: result.fields,
-        latency_ms: result.latencyMs,
-      })
-      .select("id")
-      .single();
-    if (extractionError) throw new Error(`Couldn't save extraction: ${extractionError.message}`);
     log("extract", `${result.model}, prompt ${result.promptVersion}, ${result.latencyMs} ms → category "${result.fields.category.value}"`);
 
     if (process.env.NODE_ENV !== "production") {
@@ -170,11 +158,7 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
       ...patient.candidates.map((c) => ({ entity_type: "patient", entity_id: c.patient.id, score: round(c.score), reasons: c.reasons })),
       ...practitioner.candidates.map((c) => ({ entity_type: "practitioner", entity_id: c.practitioner.id, score: round(c.score), reasons: c.reasons })),
       ...contact.candidates.map((c) => ({ entity_type: "contact", entity_id: c.contact.id, score: round(c.score), reasons: c.reasons })),
-    ].map((r) => ({ ...r, document_id: documentId, extraction_id: extraction.id }));
-    if (candidateRows.length) {
-      const { error: candError } = await supabase.from("match_candidates").insert(candidateRows);
-      if (candError) throw new Error(`Couldn't save match candidates: ${candError.message}`);
-    }
+    ].map((r) => ({ ...r, document_id: documentId, extraction_id: extractionId }));
 
     // 8. Confidence = model confidence adjusted by deterministic checks
     const confidence = adjustConfidence(
@@ -192,21 +176,42 @@ export async function processDocument(supabase: SupabaseClient, documentId: stri
 
     // 9. Final fields: prefill only where the match is confident
     const reportDate = parseIsoDate(f.report_date.value);
-    await setStatus(supabase, documentId, {
-      status: "needs_review",
-      error_message: null,
-      page_count: pageCount,
+    const suggested = {
+      patient_id: patient.status === "matched" ? patient.patientId : null,
       report_date: reportDate && !isFutureIso(reportDate) ? reportDate : null,
       subject: f.subject.value,
+      contact_id: contact.contactId,
+      contact_free_text: contact.contactId ? null : contact.freeText,
       category_id: category?.id ?? null,
       inbox_type: inboxType,
       store_in: storeIn.storeIn,
       store_in_source: storeIn.source,
-      patient_id: patient.status === "matched" ? patient.patientId : null,
-      patient_match_status: patient.status,
       practitioner_id: practitioner.status === "matched" ? practitioner.practitionerId : null,
-      contact_id: contact.contactId,
-      contact_free_text: contact.contactId ? null : contact.freeText,
+    };
+
+    // 10. Store AI output (and what it suggested) separately from final fields
+    const { error: extractionError } = await supabase.from("extractions").insert({
+      id: extractionId,
+      document_id: documentId,
+      model: result.model,
+      prompt_version: result.promptVersion,
+      raw_json: result.raw,
+      fields: result.fields,
+      suggested,
+      latency_ms: result.latencyMs,
+    });
+    if (extractionError) throw new Error(`Couldn't save extraction: ${extractionError.message}`);
+    if (candidateRows.length) {
+      const { error: candError } = await supabase.from("match_candidates").insert(candidateRows);
+      if (candError) throw new Error(`Couldn't save match candidates: ${candError.message}`);
+    }
+
+    await setStatus(supabase, documentId, {
+      status: "needs_review",
+      error_message: null,
+      page_count: pageCount,
+      ...suggested,
+      patient_match_status: patient.status,
       confidence,
     });
 
