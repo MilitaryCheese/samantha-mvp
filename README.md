@@ -32,10 +32,10 @@ The two things that matter most are getting the **patient** right and getting th
 | Patient | AI reads name, DOB and Medicare, then Samantha matches them against the patient list |
 | Date of report | AI (date of service, not print or fax date), validated as a real date that isn't in the future |
 | Subject | AI, in BP style (e.g. "Ultrasound left foot") |
-| Contact of source | AI reads the organisation and author, then Samantha matches them to contacts (free text if not found) |
+| Contact of source | AI reads the organisation and author, then Samantha matches them to contacts. If neither is in the contacts list it falls back to free text, written by category: organisation only for results (imaging, pathology, ECG) and for documents written by a practice GP; "Dr Name, Organisation" for letters and everything else |
 | Inbox type | Set by the category: Doctor's Inbox (patient record + GP) or Patient's File (record only) |
 | Store in | Manual edit, then batch choice, then category default |
-| User (GP) | AI reads who the document is addressed to, then Samantha matches it to active practice GPs. This is never the report's author. |
+| User (GP) | AI reads who the document is addressed to, then Samantha matches it to active practice GPs. An outside author (radiologist, specialist) is never used. One fallback: if no GP is addressed and the author is one of the practice's own GPs (e.g. a Workcover certificate they wrote), that GP is suggested at medium confidence for the receptionist to confirm. Only needed for Doctor's Inbox documents. |
 | Category | AI picks from the clinic's fixed list |
 
 ## How it works
@@ -54,7 +54,8 @@ Upload ──► Storage (private) ──► Gemini reads the file ──► Mat
   - Candidates are patients with a similar surname (Jaro-Winkler ≥ 0.85) or the exact DOB.
   - Each candidate is scored on name (surname 60 %, given names 40 %), DOB and Medicare.
   - **Matched** means exactly one candidate has the exact DOB and a name score ≥ 0.88. Anything less certain is ambiguous or no match, and is never auto-selected.
-- **Confidence** shown in the UI is the model's confidence adjusted by those checks. For example, a patient is only "high" when matched, a GP only when it matches an active practice GP, and a date only when it parses and isn't in the future.
+- **Confidence** shown in the UI is the model's confidence adjusted by those checks (see [Confidence: green, orange, red](#confidence-green-orange-red)).
+- **Rate limits:** uploads are processed 3 at a time. If the AI service is busy, each document retries automatically with short, randomised waits (about 4 s growing to 20 s, up to 8 attempts), and the upload screen shows the countdown.
 - **Every decision is explained** in the server logs, one line per step (`[samantha][doc:…][patient] Decision → AMBIGUOUS (2 candidates share the DOB…)`).
 
 ### Design decisions
@@ -67,26 +68,31 @@ Upload ──► Storage (private) ──► Gemini reads the file ──► Mat
 6. **Multi-tenant from day one.** Every row has `clinic_id`, and the database (not the app) restricts each user to their clinic. The demo has one clinic and one receptionist.
 7. **The PMS sits behind an interface.** `PmsAdapter` (`importDocument`, `addPatient`), with `MockBestPracticeAdapter` as the only implementation. A Halo Connect or BP adapter slots in without touching the rest.
 
-## Accuracy
+## Confidence: green, orange, red
 
-Test set: 8 de-identified documents (3 new patient registration forms, imaging and pathology reports, specialist letters), prompt `v1`, `gemini-3.5-flash`.
+Every field gets a confidence score from 0 to 1, shown as a coloured dot:
 
-<!-- TODO(Keshini): fill from the accuracy sheet -->
-| Field | Correct / 8 | Notes |
-|---|---|---|
-| Patient | | |
-| Date of report | | |
-| Subject | | |
-| Contact of source | | |
-| Inbox type | | |
-| Store in | | |
-| User (GP) | | |
-| Category | | |
+| Colour | Band | Score | Meaning |
+|---|---|---|---|
+| 🟢 Green | High | ≥ 0.90 | Verified. Safe to approve. |
+| 🟠 Orange | Medium | 0.70 – 0.89 | Probably right, but worth a look. |
+| 🔴 Red | Low | < 0.70 | Missing, invalid or unverified. Needs a decision. |
 
-Observed during testing:
-- The GP and the report author were never confused.
-- An impossible DOB (30/02) was returned as empty with a note, not guessed. Samantha then flagged the patient as ambiguous rather than matching on name alone.
-- A twin with the same surname and DOB was correctly shown as two possible matches, not auto-selected.
+**How a field's score is worked out.** The AI gives its own confidence for each value. Samantha then adjusts it with deterministic checks, so a field can only be green if it has actually been verified against the practice's data:
+
+| Field | Rule |
+|---|---|
+| Patient | **Matched** to exactly one patient → raised to at least 0.95 (green). **Ambiguous** → capped at 0.75 (orange). **No match** → capped at 0.50 (red); on a new patient form this is expected and labelled "New patient – not yet registered". |
+| Date of report | Must be a real date and not in the future. Missing, invalid (e.g. 30/02) or future → 0.30 (red). Otherwise the AI's confidence. |
+| Subject | AI's confidence; empty → 0 (red). |
+| Contact of source | Matched to the contacts list → AI's confidence. Free text → capped at 0.85 (orange), because the source can't be confirmed. |
+| Category | Must be one of the clinic's categories, otherwise 0 (red). |
+| Inbox type, Store in | Follow the category's confidence. Store in chosen by the receptionist (batch or manual) → 1.0. |
+| User (GP) | Matched to an active practice GP → AI's confidence. Suggested from the author (practice GP wrote it, no GP addressed) → capped at 0.85 (orange). More than one GP fits (e.g. "Dr N Heath") → capped at 0.75 (orange). Not found → capped at 0.50 (red). Not required for Patient's File documents. |
+
+**The document's dot** in the queue is its **lowest** field, so one red field makes the whole document red. A field the receptionist has edited counts as confirmed.
+
+**What green unlocks:** "Approve high-confidence" and auto-import only accept documents where every required field is green (or edited) and the patient is matched. New patient forms always need a person. Thresholds and caps are constants in `lib/rules/confidence.ts`, and every adjustment is written to the server log with its reason.
 
 ## Security and privacy
 
@@ -100,7 +106,7 @@ Observed during testing:
 - Importing is atomic, so a double click can't file a document twice.
 - No documents, real patient data or `.env` files are in the repo.
 
-**Known limitation:** Vertex AI express mode processes requests in Singapore, so document content leaves Australia during extraction. The demo uses de-identified documents only. Production would use an onshore model (see the roadmap). The server logs also include patient names and DOBs to explain matching decisions, and these should be redacted in production.
+**Known limitation:** Vertex AI express mode processes requests in Singapore, so document content leaves Australia during extraction. The demo uses de-identified documents only. Production would use an onshore model. The server logs also include patient names and DOBs to explain matching decisions, and these should be redacted in production.
 
 ## Run it locally
 
@@ -117,7 +123,16 @@ npm run dev                          # http://localhost:3000
 
 Then create the demo user in Supabase Auth (`demouser@samantha-mvp.test`). `supabase/seed.sql` links it to the demo clinic.
 
-**Re-running the accuracy test set:** put de-identified PDFs in `samples/` (gitignored), start the app, then run `node --env-file=.env.local scripts/run-test-set.mjs 8`. It uploads and processes the first 8 PDFs through the real API and writes a CSV of every extracted field to `samples/`.
+**Resetting the demo data** (`scripts/demo-reset.mjs`, uses the secret key, runs locally only):
+
+```bash
+node --env-file=.env.local scripts/demo-reset.mjs save               # snapshot the current demo state
+node --env-file=.env.local scripts/demo-reset.mjs reset              # preview what changed since the snapshot
+node --env-file=.env.local scripts/demo-reset.mjs reset --apply      # put it back
+node --env-file=.env.local scripts/demo-reset.mjs purge-bin --apply  # permanently empty the recycle bin
+```
+
+The snapshot is written to `samples/` (gitignored). These are demo-only tools: the app itself never hard-deletes.
 
 ## Project layout
 
@@ -132,22 +147,6 @@ lib/review/                   filing rules shared by UI and API, import
 lib/pms/                      PmsAdapter + MockBestPracticeAdapter
 components/review|upload      UI
 supabase/migrations, seed.sql
+scripts/                      demo reset, test-set runner
 docs/solution-design.md       full design
 ```
-
-## Where this differs from the design doc
-
-- **Model:** `gemini-3.5-flash`. `gemini-2.5-flash` is retired on Vertex.
-- **Temperature:** left at the model default instead of 0. Google advises against temperature 0 for Gemini 3, which can cause looping. Prompt and schema constraints keep the output consistent.
-- **Patient candidate pool:** similar surname **or** exact DOB, instead of "exact DOB, else similar surname". A typo in either the surname or the DOB still finds the right patient, and both go through the same scoring.
-
-## Production roadmap (not built)
-
-1. **Keep data in Australia.** Move extraction to AWS Bedrock in Sydney (`ap-southeast-2`), with a current Claude Sonnet model as the main or fallback model. Run documents through S3 and an SQS queue with Lambda workers, so large batches don't depend on the browser staying open.
-2. **OCR fallback for poor scans** (Azure Document Intelligence or AWS Textract). It also gives word positions, so evidence can be highlighted on scanned and faxed PDFs, not just text-based ones.
-3. **On-prem option:** a self-hosted Qwen vision model with PaddleOCR, for clinics that can't send documents to the cloud. Extraction already sits behind one function (`extractDocument`), so this is a provider swap.
-4. **Real PMS integration:** a Halo Connect adapter behind `PmsAdapter`, plus per-clinic PMS settings.
-5. **Multi-clinic administration:** clinic and user management, roles, and clinic-specific categories and contacts (the schema already supports this).
-6. **Service split:** a NestJS service for processing and integrations, infrastructure in Terraform, and deploys through GitHub Actions (CI already runs lint, type-check and build).
-7. **Quality:** a labelled evaluation set run on every prompt change, override analytics to find weak fields, and redacted (PHI-free) logs.
-8. **Pages as the unit of storage:** documents become views over immutable pages, so split and merge never rewrite files.

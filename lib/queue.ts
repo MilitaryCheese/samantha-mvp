@@ -20,3 +20,15 @@ export async function sha256Hex(file: Blob): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/**
+ * Waits between retries when the AI service is rate limited (free tier: a few requests a minute).
+ * Short and capped, so one unlucky document doesn't sit for a minute; ±25 % jitter so documents
+ * that were refused together don't all retry at the same moment. ~2 minutes in total.
+ */
+export const RATE_LIMIT_BACKOFF_S = [4, 8, 12, 15, 20, 20, 20, 20] as const;
+
+export function rateLimitDelayMs(attempt: number): number {
+  const base = RATE_LIMIT_BACKOFF_S[Math.min(attempt, RATE_LIMIT_BACKOFF_S.length - 1)] * 1000;
+  return Math.round(base * (0.75 + Math.random() * 0.5));
+}

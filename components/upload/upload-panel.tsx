@@ -15,14 +15,13 @@ import {
   type AcceptedMime,
 } from "@/lib/documents/file-types";
 import { formatAuDate } from "@/lib/dates";
-import { runWithConcurrency, sha256Hex, sleep } from "@/lib/queue";
+import { RATE_LIMIT_BACKOFF_S, rateLimitDelayMs, runWithConcurrency, sha256Hex, sleep } from "@/lib/queue";
 import type { StoreIn } from "@/lib/rules/routing";
 import type { UploadRegistration } from "@/app/api/uploads/route";
 import type { ProcessSummary } from "@/lib/documents/process";
 
 // Free tier is roughly 10 requests/min; 3 in flight keeps us under it.
 const CONCURRENCY = 3;
-const RATE_LIMIT_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
 
 type Status = "ready" | "rejected" | "uploading" | "queued" | "processing" | "waiting" | "done" | "failed";
 
@@ -73,9 +72,9 @@ export function UploadPanel() {
       for (let attempt = 0; ; attempt++) {
         update(clientId, { status: "processing", message: undefined });
         const res = await fetch(`/api/documents/${documentId}/process`, { method: "POST" });
-        if (res.status === 429 && attempt < RATE_LIMIT_BACKOFF_MS.length) {
-          const wait = RATE_LIMIT_BACKOFF_MS[attempt];
-          update(clientId, { status: "waiting", message: `AI service busy, retrying in ${wait / 1000}s` });
+        if (res.status === 429 && attempt < RATE_LIMIT_BACKOFF_S.length) {
+          const wait = rateLimitDelayMs(attempt);
+          update(clientId, { status: "waiting", message: `AI service busy, retrying in ${Math.round(wait / 1000)}s` });
           await sleep(wait);
           continue;
         }
