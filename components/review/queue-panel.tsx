@@ -14,6 +14,7 @@ export type BulkAction =
   | { action: "set_store_in"; ids: string[]; storeIn: StoreIn }
   | { action: "delete"; ids: string[] }
   | { action: "restore"; ids: string[] }
+  | { action: "import_ready"; ids: string[] }
   | { action: "merge"; ids: string[] };
 
 export function QueuePanel({
@@ -142,6 +143,16 @@ function BulkBar({
             Approve high-confidence{ids.length ? "" : " (all)"}
           </QButton>
         )}
+        {tab === "ready" && items.length > 0 && (
+          <QButton
+            onClick={() => onBulk({ action: "import_ready", ids: ids.length ? ids : items.map((i) => i.id) })}
+            disabled={busy}
+            tone="primary"
+            title="Send approved documents to Best Practice. Each one is checked again before it's sent."
+          >
+            Import {ids.length ? "selected" : "all"} ({ids.length || items.length})
+          </QButton>
+        )}
         {ids.length > 0 && editableTab && (
           <>
             <QButton onClick={() => onBulk({ action: "set_store_in", ids, storeIn: "correspondence" })} disabled={busy} title="Set Store in → Correspondence">
@@ -186,7 +197,7 @@ function QButton({
   onClick: () => void;
   disabled?: boolean;
   title?: string;
-  tone?: "danger";
+  tone?: "danger" | "primary";
 }) {
   return (
     <button
@@ -195,7 +206,8 @@ function QButton({
       disabled={disabled}
       title={title}
       className={cn(
-        "rounded-md border bg-background px-2 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50",
+        "rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+        tone === "primary" ? "border-foreground bg-foreground text-background hover:bg-foreground/90" : "bg-background hover:bg-muted",
         tone === "danger" && "text-red-700 hover:bg-red-50",
       )}
     >

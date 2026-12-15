@@ -16,13 +16,13 @@ type Busy = "approve" | "import" | "process" | "save" | "delete" | null;
 type BulkResult = { done: string[]; skipped: { id: string; reason: string }[] };
 
 function summarise(action: BulkAction["action"], r: BulkResult): string {
-  const verb = { approve_high: "Approved", set_store_in: "Updated", delete: "Moved to recycle bin:", restore: "Restored", merge: "Merged" }[action];
+  const verb = { approve_high: "Approved", set_store_in: "Updated", delete: "Moved to recycle bin:", restore: "Restored", merge: "Merged", import_ready: "Imported" }[action];
   let msg = `${verb} ${r.done.length}.`;
   if (r.skipped.length) {
     const counts = new Map<string, number>();
     r.skipped.forEach((s) => counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1));
     const [reason] = [...counts].sort((a, b) => b[1] - a[1])[0];
-    msg += ` ${r.skipped.length} left${action === "approve_high" ? " for review" : ""} – mostly: ${reason}.`;
+    msg += ` ${r.skipped.length} ${action === "import_ready" ? "not imported" : "left"}${action === "approve_high" ? " for review" : ""} – mostly: ${reason}.`;
   }
   return msg;
 }

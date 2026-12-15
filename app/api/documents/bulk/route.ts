@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { CHANGEABLE } from "@/lib/documents/derive";
 import { highConfidenceCheck } from "@/lib/review/fields";
+import { ImportBlocked, importDocumentNow } from "@/lib/review/import";
 import { jsonError, loadEditableDoc, logOverride } from "@/lib/review/server";
 import { NEW_PATIENT_CATEGORY } from "@/lib/rules/routing";
 
@@ -12,6 +13,7 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("set_store_in"), ids: z.array(z.uuid()).min(1).max(200), storeIn: z.enum(["correspondence", "investigations"]) }),
   z.object({ action: z.literal("delete"), ids: z.array(z.uuid()).min(1).max(200) }),
   z.object({ action: z.literal("restore"), ids: z.array(z.uuid()).min(1).max(200) }),
+  z.object({ action: z.literal("import_ready"), ids: z.array(z.uuid()).min(1).max(200) }),
 ]);
 
 export type BulkResult = { done: string[]; skipped: { id: string; reason: string }[] };
@@ -52,6 +54,21 @@ export async function POST(request: Request) {
     const doc = await loadEditableDoc(supabase, id);
     if (!doc || doc.deleted_at) {
       result.skipped.push({ id, reason: "not found" });
+      continue;
+    }
+
+    // Import approved documents, one at a time, through the same path as a single import.
+    if (req.action === "import_ready") {
+      if (doc.status !== "ready") {
+        result.skipped.push({ id, reason: "not approved yet" });
+        continue;
+      }
+      try {
+        await importDocumentNow(supabase, doc, user.id);
+        result.done.push(id);
+      } catch (error) {
+        result.skipped.push({ id, reason: error instanceof ImportBlocked ? error.message.replace(/\.$/, "") : "import failed" });
+      }
       continue;
     }
 
